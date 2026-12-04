@@ -71,6 +71,45 @@
     letter-spacing: 1px;
   }
 
+  .hdr { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  #aboutBtn {
+    flex: none;
+    background: transparent;
+    color: var(--green-dim);
+    border: 1px solid var(--green-dim);
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.7rem;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 7px 12px;
+    cursor: pointer;
+    margin-top: 4px;
+  }
+  #aboutBtn:hover { color: var(--green); border-color: var(--green); }
+
+  /* ---- about view ---- */
+  #viewAbout h2 { font-size: 1.1rem; letter-spacing: 1px; margin: 4px 0 14px; text-shadow: 0 0 8px var(--green); }
+  #viewAbout h3 { font-size: 0.82rem; letter-spacing: 1px; color: var(--green); margin: 22px 0 6px; text-transform: uppercase; }
+  #viewAbout p { font-size: 0.8rem; line-height: 1.7; color: var(--green-dim); margin: 8px 0; }
+  #viewAbout p b, #viewAbout li b { color: var(--green); font-weight: bold; }
+  #viewAbout code { color: var(--green); font-size: 0.76rem; overflow-wrap: anywhere; }
+  #viewAbout ol { margin: 8px 0; padding-left: 20px; }
+  #viewAbout li { font-size: 0.8rem; line-height: 1.65; color: var(--green-dim); margin: 6px 0; }
+  #backBtn {
+    margin-top: 26px;
+    background: var(--green);
+    color: #000;
+    border: 1px solid var(--green);
+    border-radius: 6px;
+    font-family: inherit;
+    font-weight: bold;
+    font-size: 0.85rem;
+    letter-spacing: 1px;
+    padding: 11px 22px;
+    cursor: pointer;
+  }
+
   /* ---- top-level tabs ---- */
   .main-tabs {
     display: flex;
@@ -97,6 +136,7 @@
     border-bottom-color: var(--green);
     text-shadow: 0 0 8px var(--green);
   }
+  .main-tabs[hidden] { display: none; }
 
   label {
     display: block;
@@ -423,7 +463,10 @@
 
 <div class="wrap">
   <div class="panel">
-    <h1>&gt; TOTP_CALC</h1>
+    <div class="hdr">
+      <h1>&gt; TOTP_CALC</h1>
+      <button id="aboutBtn">About</button>
+    </div>
     <p class="sub">2FA toolkit &middot; 100% offline &middot; nothing leaves your browser</p>
 
     <nav class="main-tabs" role="tablist">
@@ -534,6 +577,36 @@
         <p>Everything runs in your browser: the page makes no network requests and saves nothing. After 3 minutes, the codes are cleared from the page.</p>
         <p>Format: <code>T1.</code> + base64url(salt 16 B &Vert; IV 12 B &Vert; ciphertext &Vert; tag 16 B). The key comes from PBKDF2-HMAC-SHA256 with 600,000 iterations from the password (Unicode NFC, trimmed, UTF-8), AES-256-GCM encryption with associated data <code>T1</code>. Anyone can reproduce the decryption with this information, so you don't depend on this page.</p>
       </details>
+    </section>
+
+    <!-- ======================= ABOUT ======================= -->
+    <section id="viewAbout" hidden>
+      <h2>About &mdash; how it works</h2>
+      <p>Everything runs <b>entirely in your browser</b>. The page makes no network requests, saves nothing and uses no tracking. It works as a plain static file, fully offline, and all cryptography uses the browser's built-in Web Crypto API.</p>
+
+      <h3>Encoding (encrypt)</h3>
+      <p>Turning your secrets into a card string:</p>
+      <ol>
+        <li>Your lines are read as TOTP accounts (<code>Name: KEY</code> or an <code>otpauth://</code> link). Any other line is kept as plain text.</li>
+        <li>A random <b>salt</b> (16 bytes) and a random <b>IV</b> (12 bytes) are generated.</li>
+        <li>Your <b>password</b> is stretched into a 256-bit key with <b>PBKDF2-HMAC-SHA256</b>, 600,000 iterations, mixed with the salt.</li>
+        <li>The text is encrypted with <b>AES-256-GCM</b> using that key and the IV; GCM also produces a 16-byte <b>authentication tag</b>.</li>
+        <li>The result is packed as <code>T1.</code> + base64url( salt &Vert; IV &Vert; ciphertext &Vert; tag ) &mdash; the single string you write onto the card.</li>
+      </ol>
+
+      <h3>Decoding (decrypt)</h3>
+      <p>Reading a card back:</p>
+      <ol>
+        <li>The <code>T1.</code> string is base64url-decoded and split back into salt, IV, ciphertext and tag.</li>
+        <li>The same key is re-derived from your <b>password</b> + the salt (PBKDF2, the same 600,000 iterations).</li>
+        <li>AES-256-GCM decrypts the ciphertext and <b>verifies the tag</b>. If the password is wrong or a single bit was changed, verification fails and nothing is shown.</li>
+        <li>The recovered accounts are turned into live 6-digit TOTP codes that refresh every 30 seconds.</li>
+      </ol>
+
+      <h3>Safety</h3>
+      <p>The salt and IV are not secret &mdash; only the <b>ciphertext</b> is. Your password is the only thing protecting it, so anyone who copies the card still cannot read it without that password. Codes are cleared from the page automatically after 3 minutes. Because the format is standard, anyone can reproduce the decryption with other tools &mdash; you do not depend on this page.</p>
+
+      <button id="backBtn">&larr; Back</button>
     </section>
 
   </div>
@@ -753,6 +826,18 @@ function mainTab(which) {
 }
 mtCalc.addEventListener("click", () => mainTab("calc"));
 mtCard.addEventListener("click", () => mainTab("card"));
+
+/* ---------- About page ---------- */
+const aboutBtn = $("aboutBtn"), backBtn = $("backBtn"), viewAbout = $("viewAbout"), mainTabsEl = document.querySelector(".main-tabs");
+function showAbout(on) {
+  viewAbout.hidden = !on;
+  mainTabsEl.hidden = on;
+  aboutBtn.hidden = on;
+  if (on) { viewCalc.hidden = true; viewCard.hidden = true; }
+  else { mainTab(mtCalc.getAttribute("aria-selected") === "true" ? "calc" : "card"); }
+}
+aboutBtn.addEventListener("click", () => showAbout(true));
+backBtn.addEventListener("click", () => showAbout(false));
 
 /* ---------- Matrix rain background ---------- */
 (function matrixRain() {
