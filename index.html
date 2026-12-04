@@ -574,11 +574,13 @@
       <div class="row btns">
         <button id="qrShow" class="qrbtn">Show QR</button>
         <button id="qrScan" class="qrbtn">Scan QR</button>
+        <button id="qrPhoto" class="qrbtn">Photo QR</button>
       </div>
+      <input id="qrFile" type="file" accept="image/*" hidden>
       <div id="qrBox" class="qrbox" hidden></div>
       <div id="scanBox" class="scanbox" hidden>
-        <video id="scanVideo" playsinline muted></video>
-        <div class="row btns"><button id="scanStop" class="qrbtn">Stop camera</button></div>
+        <video id="scanVideo" playsinline muted hidden></video>
+        <div class="row btns"><button id="scanStop" class="qrbtn">Stop</button></div>
         <p id="scanMsg" class="hint"></p>
       </div>
     </section>
@@ -985,6 +987,7 @@ qrShow.addEventListener("click", () => {
 
 /* ---------- QR: scan with the camera ---------- */
 const scanBox = $("scanBox"), scanVideo = $("scanVideo"), scanStop = $("scanStop"), scanMsg = $("scanMsg");
+const qrPhoto = $("qrPhoto"), qrFile = $("qrFile");
 let scanStream = null, scanRAF = 0, jsqrPromise = null;
 
 function loadJsQR() {
@@ -1033,18 +1036,27 @@ function applyScan(r) {
 function stopScan() {
   cancelAnimationFrame(scanRAF); scanRAF = 0;
   if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
+  scanVideo.hidden = true;
   scanBox.hidden = true;
 }
 
+const CAM_HELP = "Camera not available here. On iPhone, open the site in Safari (not from the Home Screen icon or an in-app browser) — or use “Photo QR” to take or pick a picture of the code.";
+
 async function startScan() {
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-    scanBox.hidden = false; scanMsg.textContent = "Camera not available in this browser."; return;
+    scanBox.hidden = false; scanVideo.hidden = true; scanMsg.textContent = CAM_HELP; return;
   }
   scanBox.hidden = false; scanMsg.textContent = "Loading scanner…";
   try { await loadJsQR(); } catch { scanMsg.textContent = "Could not load the scanner."; return; }
   scanMsg.textContent = "Requesting camera…";
   try { scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }); }
-  catch { scanMsg.textContent = "Camera permission denied or unavailable."; return; }
+  catch (e) {
+    scanMsg.textContent = (e && e.name === "NotAllowedError")
+      ? "Camera permission denied. Allow camera access, or use “Photo QR” instead."
+      : CAM_HELP;
+    return;
+  }
+  scanVideo.hidden = false;
   scanVideo.srcObject = scanStream;
   try { await scanVideo.play(); } catch {}
   scanMsg.textContent = "Point the camera at a 2FA QR code…";
@@ -1070,6 +1082,39 @@ async function startScan() {
 
 qrScan.addEventListener("click", () => { if (scanStream) stopScan(); else startScan(); });
 scanStop.addEventListener("click", stopScan);
+
+/* ---------- QR: decode from a photo / uploaded image (iOS-friendly) ---------- */
+async function decodeImageFile(file) {
+  await loadJsQR();
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("img")); im.src = url; });
+    const maxDim = 1600;
+    let w = img.naturalWidth, h = img.naturalHeight;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    w = Math.max(1, Math.round(w * scale)); h = Math.max(1, Math.round(h * scale));
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h);
+    const res = window.jsQR(data.data, w, h, { inversionAttempts: "attemptBoth" });
+    return res && res.data ? res.data : null;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+qrPhoto.addEventListener("click", () => qrFile.click());
+qrFile.addEventListener("change", async () => {
+  const f = qrFile.files && qrFile.files[0];
+  qrFile.value = "";
+  if (!f) return;
+  if (scanStream) stopScan();
+  scanBox.hidden = false; scanVideo.hidden = true; scanMsg.textContent = "Reading image…";
+  let data = null;
+  try { data = await decodeImageFile(f); } catch { data = null; }
+  const r = data ? parseScan(data) : null;
+  if (r) { applyScan(r); scanMsg.textContent = "Loaded from image ✓"; }
+  else { scanMsg.textContent = "No TOTP QR code found in that image."; }
+});
 
 /* ---------- Matrix rain background ---------- */
 (function matrixRain() {

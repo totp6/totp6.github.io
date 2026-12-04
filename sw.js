@@ -1,6 +1,6 @@
 /* Service worker: cache the whole app so it works fully offline after first load.
    Bump CACHE whenever the app files change to force an update. */
-const CACHE = "totp-cache-v1";
+const CACHE = "totp-cache-v2";
 const ASSETS = [
   "./",
   "./index.html",
