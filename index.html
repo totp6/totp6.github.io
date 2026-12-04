@@ -600,6 +600,8 @@
         <label for="dIn">Card text</label>
         <textarea id="dIn" rows="3" placeholder="T1.&hellip;" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
         <p class="hint">Read the card with NFC Tools and copy the Text record here.</p>
+        <div class="row btns"><button id="nfcRead" class="ghost" hidden>Read card (NFC)</button></div>
+        <p id="nfcReadMsg" class="hint"></p>
         <label for="dPw">Password</label>
         <input id="dPw" class="mask" type="text" inputmode="text" aria-label="Password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other">
         <div class="row btns"><button id="dGo">Decrypt</button></div>
@@ -635,7 +637,8 @@
           <label for="ct">Write this text to the card</label>
           <textarea id="ct" rows="5" readonly spellcheck="false"></textarea>
           <ul class="fit" id="fitOut"></ul>
-          <div class="row btns"><button id="copyCt">Copy</button></div>
+          <div class="row btns"><button id="copyCt">Copy</button><button id="nfcWrite" class="ghost" hidden>Write to card (NFC)</button></div>
+          <p id="nfcWriteMsg" class="hint"></p>
           <p class="hint">NFC Tools &rarr; Write &rarr; Add a record &rarr; Text &rarr; paste &rarr; Write &rarr; tap the card. Write the same text to a second, backup card too.</p>
         </div>
       </div>
@@ -1275,6 +1278,59 @@ if ("serviceWorker" in navigator) {
     finally { b.disabled = false; }
   });
   $('copyCt').addEventListener('click', e => copy($('ct').value, e.currentTarget, $('ct')));
+
+  /* ---------- Web NFC: read/write the card directly (Android Chrome only) ---------- */
+  const nfcSupported = ('NDEFReader' in window);
+  const nfcRead = $('nfcRead'), nfcReadMsg = $('nfcReadMsg'), nfcWrite = $('nfcWrite'), nfcWriteMsg = $('nfcWriteMsg');
+  if (nfcSupported) {
+    nfcRead.hidden = false; nfcWrite.hidden = false;
+  } else {
+    nfcReadMsg.textContent = "Direct NFC works only in Chrome on Android. On iPhone and desktop, use the NFC Tools app to copy the text.";
+  }
+
+  nfcRead && nfcRead.addEventListener('click', async () => {
+    if (!nfcSupported) return;
+    nfcReadMsg.textContent = "Hold your NFC card to the phone…";
+    try {
+      const reader = new NDEFReader();
+      const ac = new AbortController();
+      await reader.scan({ signal: ac.signal });
+      reader.onreadingerror = () => { nfcReadMsg.textContent = "Couldn't read the card — try again."; };
+      reader.onreading = (ev) => {
+        const td = new TextDecoder();
+        let text = "";
+        for (const r of ev.message.records) {
+          try { if (r.recordType === "text" || r.recordType === "mime" || r.recordType === "unknown") text += td.decode(r.data); } catch {}
+        }
+        const m = text.match(/T1\.[A-Za-z0-9_\-]+/);
+        if (m) { $('dIn').value = m[0]; nfcReadMsg.textContent = "Card read ✓ Enter your password and Decrypt."; ac.abort(); }
+        else if (text.trim()) { $('dIn').value = text.trim(); nfcReadMsg.textContent = "Read text from card."; ac.abort(); }
+        else { nfcReadMsg.textContent = "No text found on this card."; }
+      };
+    } catch (e) {
+      nfcReadMsg.textContent = (e && e.name === "NotAllowedError")
+        ? "NFC permission denied. Allow it, then tap Read again."
+        : "NFC couldn't start (" + ((e && e.name) || e) + ").";
+    }
+  });
+
+  nfcWrite && nfcWrite.addEventListener('click', async () => {
+    if (!nfcSupported) return;
+    const ct = $('ct').value;
+    if (!ct) { nfcWriteMsg.textContent = "Nothing to write yet."; return; }
+    nfcWriteMsg.textContent = "Hold your NFC card to the phone to write…";
+    try {
+      const w = new NDEFReader();
+      await w.write({ records: [{ recordType: "text", data: ct }] });
+      nfcWriteMsg.textContent = "Written to card ✓ Write a second backup card too.";
+    } catch (e) {
+      nfcWriteMsg.textContent = (e && e.name === "NotAllowedError")
+        ? "NFC permission denied."
+        : (e && e.name === "NetworkError")
+          ? "Write failed — the card may be too small or moved too soon."
+          : "Write failed (" + ((e && e.name) || e) + ").";
+    }
+  });
 
   if (!T.S) { $('nocrypto').style.display = 'block'; $('dGo').disabled = $('eGo').disabled = true; }
 }
