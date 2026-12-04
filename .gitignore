@@ -1,0 +1,5 @@
+# Local tooling / editor files — not part of the site
+.claude/
+
+# OS cruft
+.DS_Store

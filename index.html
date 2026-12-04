@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Offline TOTP / 2FA toolkit. Generates codes and manages encrypted NFC cards 100% in your browser. No data is ever sent to any server.">
+<title>TOTP Calculator</title>
+<style>
+  :root {
+    --green: #00ff41;
+    --green-dim: #00b32c;
+    --green-faint: rgba(0, 255, 65, 0.15);
+    --bg: #000000;
+    --red: #ff3b3b;
+  }
+
+  * { box-sizing: border-box; min-width: 0; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--green);
+    font-family: "Courier New", Courier, monospace;
+    overflow-x: hidden;
+  }
+
+  /* Matrix rain canvas sits behind everything */
+  #matrix {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    opacity: 0.35;
+  }
+
+  .wrap {
+    position: relative;
+    z-index: 1;
+    min-height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+  }
+
+  .panel {
+    width: 100%;
+    max-width: 540px;
+    background: rgba(0, 10, 2, 0.85);
+    border: 1px solid var(--green-dim);
+    border-radius: 8px;
+    padding: 26px 24px;
+    box-shadow: 0 0 24px rgba(0, 255, 65, 0.25), inset 0 0 40px rgba(0, 255, 65, 0.04);
+    backdrop-filter: blur(2px);
+  }
+
+  h1 {
+    margin: 0 0 4px;
+    font-size: 1.5rem;
+    letter-spacing: 2px;
+    text-shadow: 0 0 8px var(--green);
+  }
+
+  .sub {
+    margin: 0 0 20px;
+    font-size: 0.72rem;
+    color: var(--green-dim);
+    letter-spacing: 1px;
+  }
+
+  /* ---- top-level tabs ---- */
+  .main-tabs {
+    display: flex;
+    gap: 4px;
+    margin: 0 0 22px;
+    border-bottom: 1px solid var(--green-dim);
+  }
+  .main-tabs button {
+    flex: 1;
+    background: transparent;
+    color: var(--green-dim);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    font-family: inherit;
+    font-size: 0.78rem;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 11px 10px;
+    cursor: pointer;
+  }
+  .main-tabs button[aria-selected="true"] {
+    color: var(--green);
+    border-bottom-color: var(--green);
+    text-shadow: 0 0 8px var(--green);
+  }
+
+  label {
+    display: block;
+    font-size: 0.72rem;
+    letter-spacing: 1px;
+    margin: 18px 0 8px;
+    text-transform: uppercase;
+    color: var(--green-dim);
+  }
+
+  textarea,
+  input[type="text"],
+  input[type="password"] {
+    width: 100%;
+    background: #020a03;
+    border: 1px solid var(--green-dim);
+    color: var(--green);
+    font-family: inherit;
+    font-size: 1rem;
+    letter-spacing: 1px;
+    padding: 12px;
+    border-radius: 6px;
+    resize: vertical;
+    outline: none;
+    transition: box-shadow 0.15s, border-color 0.15s;
+  }
+  textarea:focus,
+  input:focus {
+    border-color: var(--green);
+    box-shadow: 0 0 10px var(--green-faint);
+  }
+  #secret { text-transform: uppercase; min-height: 70px; }
+
+  select {
+    width: 100%;
+    background: #020a03;
+    border: 1px solid var(--green-dim);
+    color: var(--green);
+    font-family: inherit;
+    font-size: 0.95rem;
+    padding: 11px 10px;
+    border-radius: 6px;
+    outline: none;
+  }
+
+  .row {
+    display: flex;
+    gap: 14px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+  }
+  .row .field { flex: 1; }
+
+  .hint {
+    font-size: 0.68rem;
+    color: var(--green-dim);
+    margin-top: 6px;
+    line-height: 1.5;
+  }
+  .hint b { color: var(--green); font-weight: bold; }
+
+  .msg {
+    min-height: 1.1em;
+    margin-top: 14px;
+    font-size: 0.78rem;
+    font-weight: bold;
+  }
+  .msg.err { color: var(--red); text-shadow: 0 0 6px rgba(255, 59, 59, 0.4); }
+  .msg.ok  { color: var(--green); text-shadow: 0 0 6px var(--green-faint); }
+
+  /* ---- calculator result ---- */
+  .result {
+    margin-top: 22px;
+    text-align: center;
+    border-top: 1px dashed var(--green-dim);
+    padding-top: 22px;
+    display: none;
+  }
+  .result.show { display: block; }
+  .code {
+    font-size: 2.8rem;
+    font-weight: bold;
+    letter-spacing: 12px;
+    text-shadow: 0 0 14px var(--green);
+    cursor: pointer;
+    user-select: all;
+    padding-left: 12px;
+  }
+  .code:active { transform: scale(0.98); }
+  .copy-note {
+    font-size: 0.66rem;
+    color: var(--green-dim);
+    margin-top: 4px;
+    height: 1em;
+  }
+  .timer-bar {
+    margin-top: 16px;
+    height: 6px;
+    background: var(--green-faint);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .timer-fill {
+    height: 100%;
+    width: 100%;
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+    transition: width 0.25s linear;
+  }
+  .timer-text {
+    font-size: 0.7rem;
+    color: var(--green-dim);
+    margin-top: 6px;
+  }
+
+  /* ---- encrypted card tool (scoped) ---- */
+  #viewCard .lead {
+    color: var(--green-dim);
+    font-size: 0.74rem;
+    line-height: 1.6;
+    margin: 0 0 18px;
+    max-width: 56ch;
+  }
+  #nocrypto {
+    display: none;
+    margin: 0 0 18px;
+    padding: 12px;
+    border: 1px solid var(--red);
+    border-radius: 6px;
+    color: var(--red);
+    font-size: 0.75rem;
+    font-weight: bold;
+  }
+
+  #viewCard .subtabs {
+    display: flex;
+    gap: 6px;
+    margin: 0 0 4px;
+    border-bottom: 1px solid var(--green-dim);
+  }
+  #viewCard button {
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: bold;
+    letter-spacing: 1px;
+    min-height: 42px;
+    padding: 0 16px;
+    border-radius: 6px;
+    border: 1px solid var(--green);
+    background: var(--green);
+    color: #000;
+    cursor: pointer;
+  }
+  #viewCard button.ghost { background: transparent; color: var(--green); }
+  #viewCard button:disabled { opacity: 0.5; cursor: wait; }
+  #viewCard .subtabs button {
+    flex: 1;
+    background: transparent;
+    color: var(--green-dim);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    text-transform: uppercase;
+    font-size: 0.72rem;
+    padding: 9px 10px;
+    min-height: 40px;
+  }
+  #viewCard .subtabs button[aria-selected="true"] {
+    color: var(--green);
+    border-bottom-color: var(--red);
+  }
+
+  #viewCard .outhead {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    color: var(--green-dim);
+    font-size: 0.72rem;
+    letter-spacing: 1px;
+    margin-top: 24px;
+  }
+  #codes { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+  #codes li {
+    background: var(--green-faint);
+    border: 1px solid var(--green-dim);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  #viewCard .nm {
+    font-weight: bold;
+    overflow-wrap: anywhere;
+    color: var(--green);
+    font-size: 0.82rem;
+    letter-spacing: 1px;
+  }
+  #viewCard .cd {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 6px;
+  }
+  #viewCard .cd button {
+    background: transparent;
+    color: var(--green);
+    border: 0;
+    padding: 0;
+    min-height: 48px;
+    font: bold clamp(28px, 9vw, 40px)/1.1 "Courier New", monospace;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+    text-shadow: 0 0 12px var(--green);
+    cursor: pointer;
+  }
+  #viewCard .cd span { color: var(--green-dim); font-size: 0.72rem; white-space: nowrap; }
+  #viewCard .bar {
+    height: 4px;
+    background: var(--green-faint);
+    border-radius: 2px;
+    margin-top: 10px;
+    overflow: hidden;
+  }
+  #viewCard .bar i {
+    display: block;
+    height: 100%;
+    background: var(--green);
+    box-shadow: 0 0 6px var(--green);
+    transition: width 1s linear;
+  }
+  #viewCard .bar.low i { background: var(--red); box-shadow: 0 0 6px var(--red); }
+
+  #viewCard .other {
+    margin: 12px 0 0;
+    padding: 14px 16px;
+    border: 1px dashed var(--green-dim);
+    border-radius: 8px;
+  }
+  #viewCard .other p { margin: 0 0 6px; color: var(--green-dim); font-size: 0.72rem; }
+  #viewCard .other pre, #viewCard #txt {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: 0.82rem/1.5 "Courier New", monospace;
+    color: var(--green);
+  }
+  #viewCard details { margin-top: 16px; }
+  #viewCard summary {
+    cursor: pointer;
+    font-weight: bold;
+    font-size: 0.74rem;
+    letter-spacing: 1px;
+    color: var(--green-dim);
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+  }
+  #viewCard #txt {
+    background: var(--green-faint);
+    border: 1px solid var(--green-dim);
+    border-radius: 6px;
+    padding: 12px;
+    margin-top: 10px;
+  }
+
+  #viewCard .fit { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  #viewCard .fit li {
+    border: 1px solid var(--green-dim);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+    color: var(--green-dim);
+  }
+  #viewCard .fit li.no { color: var(--green-dim); opacity: 0.5; text-decoration: line-through; }
+  #viewCard .fit li.yes { border-color: var(--green); color: var(--green); font-weight: bold; }
+
+  #eOut {
+    margin-top: 24px;
+    padding: 16px;
+    background: var(--green-faint);
+    border: 1px solid var(--green-dim);
+    border-radius: 8px;
+  }
+  #eOut label { margin-top: 0; }
+  #ct { background: #020a03; }
+
+  #viewCard .how {
+    margin-top: 28px;
+    border-top: 1px solid var(--green-dim);
+    padding-top: 8px;
+  }
+  #viewCard .how p { margin: 6px 0; color: var(--green-dim); font-size: 0.7rem; line-height: 1.6; }
+  #viewCard .how code { font-size: 0.68rem; color: var(--green); overflow-wrap: anywhere; }
+
+  .footer {
+    position: relative;
+    z-index: 1;
+    text-align: center;
+    font-size: 0.62rem;
+    color: var(--green-dim);
+    padding: 0 16px 18px;
+    letter-spacing: 1px;
+    line-height: 1.6;
+  }
+
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+  @media (max-width: 420px) {
+    .code { font-size: 2.1rem; letter-spacing: 8px; }
+    .row:not(.btns) { flex-direction: column; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<canvas id="matrix"></canvas>
+
+<div class="wrap">
+  <div class="panel">
+    <h1>&gt; TOTP_CALC</h1>
+    <p class="sub">2FA toolkit &middot; 100% offline &middot; nothing leaves your browser</p>
+
+    <nav class="main-tabs" role="tablist">
+      <button role="tab" id="mtCalc" aria-selected="true">Calculator</button>
+      <button role="tab" id="mtCard" aria-selected="false">Encrypted Card</button>
+    </nav>
+
+    <!-- ======================= CALCULATOR ======================= -->
+    <section id="viewCalc">
+      <label for="secret">Secret key (Base32)</label>
+      <textarea id="secret" autocomplete="off" autocapitalize="characters" spellcheck="false"
+        placeholder="e.g. JBSWY3DPEHPK3PXP"></textarea>
+      <div class="hint">Enter the Base32 secret shown when you set up 2FA. Spaces are ignored. Letters A&ndash;Z and digits 2&ndash;7 only.</div>
+
+      <div class="row">
+        <div class="field">
+          <label for="digits">Digits</label>
+          <select id="digits">
+            <option value="6" selected>6</option>
+            <option value="7">7</option>
+            <option value="8">8</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="period">Period (s)</label>
+          <select id="period">
+            <option value="30" selected>30</option>
+            <option value="60">60</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="algo">Algorithm</label>
+          <select id="algo">
+            <option value="SHA-1" selected>SHA1</option>
+            <option value="SHA-256">SHA256</option>
+            <option value="SHA-512">SHA512</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="msg" id="msg"></div>
+
+      <div class="result" id="result">
+        <div class="code" id="code" title="Click to copy">------</div>
+        <div class="copy-note" id="copyNote">click code to copy</div>
+        <div class="timer-bar"><div class="timer-fill" id="timerFill"></div></div>
+        <div class="timer-text" id="timerText"></div>
+      </div>
+    </section>
+
+    <!-- ======================= ENCRYPTED CARD ======================= -->
+    <section id="viewCard" hidden>
+      <p class="lead">Secrets stay encrypted on the card. Anyone can scan it, but without your password the text means nothing.</p>
+      <p id="nocrypto">This browser doesn't allow encryption here. Open the page in a recent Chrome, Safari or Firefox over HTTPS.</p>
+
+      <nav class="subtabs" role="tablist">
+        <button role="tab" id="tD" aria-selected="true" aria-controls="pD">Decrypt</button>
+        <button role="tab" id="tE" aria-selected="false" aria-controls="pE">Encrypt</button>
+      </nav>
+
+      <!-- Decrypt -->
+      <div id="pD" role="tabpanel" aria-labelledby="tD">
+        <label for="dIn">Card text</label>
+        <textarea id="dIn" rows="3" placeholder="T1.&hellip;" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+        <p class="hint">Read the card with NFC Tools and copy the Text record here.</p>
+        <label for="dPw">Password</label>
+        <input id="dPw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div class="row btns"><button id="dGo">Decrypt</button></div>
+        <p id="dMsg" class="msg" role="status"></p>
+        <div id="out" hidden>
+          <div class="outhead"><span id="lockIn"></span><button id="lock" class="ghost">Lock now</button></div>
+          <ul id="codes"></ul>
+          <div id="other" class="other" hidden><p>Other lines on the card</p><pre id="otherTxt"></pre></div>
+          <details id="txtBox">
+            <summary>Show decrypted text</summary>
+            <pre id="txt"></pre>
+            <div class="row btns"><button id="copyTxt" class="ghost">Copy text</button><button id="edit" class="ghost">Edit (add or remove accounts)</button></div>
+          </details>
+        </div>
+      </div>
+
+      <!-- Encrypt -->
+      <div id="pE" role="tabpanel" aria-labelledby="tE" hidden>
+        <label for="eIn">Secrets, one per line</label>
+        <textarea id="eIn" rows="6" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Google: abcd efgh ijkl mnop qrst uvwx yz23 4567&#10;otpauth://totp/GitHub:me?secret=&hellip;&amp;issuer=GitHub"></textarea>
+        <p class="hint">Write <b>Name: KEY</b> (the key shown under &ldquo;Can't scan? Enter the code manually&rdquo;) or paste an otpauth:// link. Other lines, e.g. backup codes, are kept as text.</p>
+        <p class="hint" id="eInfo"></p>
+        <ul class="fit" id="fitLive"></ul>
+        <div class="row btns"><button id="compact" class="ghost">Shorten otpauth links</button></div>
+        <label for="ePw">Password</label>
+        <input id="ePw" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+        <p class="hint">At least 16 characters. Best is 5&ndash;6 random words: the card can be copied by anyone, so the password is the only protection.</p>
+        <label for="ePw2">Repeat password</label>
+        <input id="ePw2" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+        <div class="row btns"><button id="eGo">Encrypt</button></div>
+        <p id="eMsg" class="msg" role="status"></p>
+        <div id="eOut" hidden>
+          <label for="ct">Write this text to the card</label>
+          <textarea id="ct" rows="5" readonly spellcheck="false"></textarea>
+          <ul class="fit" id="fitOut"></ul>
+          <div class="row btns"><button id="copyCt">Copy</button></div>
+          <p class="hint">NFC Tools &rarr; Write &rarr; Add a record &rarr; Text &rarr; paste &rarr; Write &rarr; tap the card. Write the same text to a second, backup card too.</p>
+        </div>
+      </div>
+
+      <details class="how">
+        <summary>How it works</summary>
+        <p>Everything runs in your browser: the page makes no network requests and saves nothing. After 3 minutes, the codes are cleared from the page.</p>
+        <p>Format: <code>T1.</code> + base64url(salt 16 B &Vert; IV 12 B &Vert; ciphertext &Vert; tag 16 B). The key comes from PBKDF2-HMAC-SHA256 with 600,000 iterations from the password (Unicode NFC, trimmed, UTF-8), AES-256-GCM encryption with associated data <code>T1</code>. Anyone can reproduce the decryption with this information, so you don't depend on this page.</p>
+      </details>
+    </section>
+
+  </div>
+</div>
+
+<div class="footer">
+  No network requests &middot; no storage &middot; no tracking. View source to verify.<br>
+  All computation happens locally via the Web Crypto API.
+</div>
+
+<!-- ============ shared crypto / TOTP core for the card tool ============ -->
+<script id="core">
+const TOTPCARD = (() => {
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const PFX = 'T1', ITER = 600000, AAD = enc.encode('T1');
+  const S = globalThis.crypto && globalThis.crypto.subtle;
+  const A32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const B32 = /^[A-Z2-7]+$/;
+  const ALG = { SHA1: 'SHA-1', SHA256: 'SHA-256', SHA512: 'SHA-512' };
+  const b64u = b => { let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const ub64u = t => { t = t.replace(/-/g, '+').replace(/_/g, '/'); while (t.length % 4) t += '='; return Uint8Array.from(atob(t), c => c.charCodeAt(0)); };
+  const normPw = p => p.normalize('NFC').trim();
+  const clean = s => s.replace(/[\s=-]/g, '').toUpperCase();
+
+  async function kdf(pw, salt) {
+    const base = await S.importKey('raw', enc.encode(normPw(pw)), 'PBKDF2', false, ['deriveKey']);
+    return S.deriveKey({ name: 'PBKDF2', salt, iterations: ITER, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function seal(text, pw) {
+    const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await S.encrypt({ name: 'AES-GCM', iv, additionalData: AAD }, await kdf(pw, salt), enc.encode(text)));
+    const all = new Uint8Array(28 + ct.length); all.set(salt); all.set(iv, 16); all.set(ct, 28);
+    return PFX + '.' + b64u(all);
+  }
+  async function unseal(card, pw) {
+    const m = card.replace(/\s+/g, '').match(/T1\.([A-Za-z0-9_-]+)/);
+    let all; try { all = m && ub64u(m[1]); } catch { all = null; }
+    if (!all || all.length < 45) throw new Error('format');
+    const key = await kdf(pw, all.slice(0, 16));
+    try { return dec.decode(await S.decrypt({ name: 'AES-GCM', iv: all.slice(16, 28), additionalData: AAD }, key, all.slice(28))); }
+    catch { throw new Error('pass'); }
+  }
+
+  function fromUri(l) {
+    const m = l.match(/^otpauth:\/\/([^/?]+)\/([^?]*)\??(.*)$/i);
+    if (!m || m[1].toLowerCase() !== 'totp') return null;
+    let label; try { label = decodeURIComponent(m[2]); } catch { return null; }
+    const q = new URLSearchParams(m[3]);
+    const secret = clean(q.get('secret') || '');
+    const alg = ALG[(q.get('algorithm') || 'SHA1').toUpperCase().replace('-', '')];
+    const digits = +(q.get('digits') || 6), period = +(q.get('period') || 30);
+    if (secret.length < 8 || !B32.test(secret) || !alg || digits < 6 || digits > 8 || !(period > 0)) return null;
+    const i = label.indexOf(':');
+    const iss = (q.get('issuer') || (i > 0 ? label.slice(0, i) : '')).trim();
+    const acct = (i > 0 ? label.slice(i + 1) : label).trim();
+    const name = iss ? (acct && acct !== iss ? iss + ' (' + acct + ')' : iss) : (acct || 'Account');
+    return { name, secret, alg, digits, period };
+  }
+  function parse(text) {
+    const accts = [], other = [];
+    for (const raw of text.split(/\r?\n/)) {
+      const l = raw.trim(); if (!l) continue;
+      let a = null;
+      if (/^otpauth:/i.test(l)) a = fromUri(l);
+      else {
+        const i = l.indexOf(':');
+        const sec = clean(i > 0 ? l.slice(i + 1) : l);
+        if (sec.length >= 16 && B32.test(sec)) a = { name: (i > 0 ? l.slice(0, i).trim() : '') || 'Account ' + (accts.length + 1), secret: sec, alg: 'SHA-1', digits: 6, period: 30 };
+      }
+      a ? accts.push(a) : other.push(l);
+    }
+    return { accts, other };
+  }
+  function compact(text) {
+    return text.split(/\r?\n/).map(raw => {
+      const l = raw.trim(); if (!/^otpauth:/i.test(l)) return raw;
+      const a = fromUri(l);
+      if (!a || a.alg !== 'SHA-1' || a.digits !== 6 || a.period !== 30) return raw;
+      return a.name.replace(/:/g, ' ') + ': ' + a.secret;
+    }).join('\n');
+  }
+  function b32(s) {
+    let bits = 0, val = 0; const out = [];
+    for (const c of s) { val = ((val << 5) | A32.indexOf(c)) & 0xfff; bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+    return new Uint8Array(out);
+  }
+  async function code(a, t) {
+    if (!a.key) a.key = await S.importKey('raw', a.raw || b32(a.secret), { name: 'HMAC', hash: a.alg }, false, ['sign']);
+    const c = Math.floor(t / 1000 / a.period), m = new Uint8Array(8), dv = new DataView(m.buffer);
+    dv.setUint32(0, Math.floor(c / 4294967296)); dv.setUint32(4, c >>> 0);
+    const h = new Uint8Array(await S.sign('HMAC', a.key, m)), o = h[h.length - 1] & 15;
+    const n = ((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 10 ** a.digits;
+    return String(n).padStart(a.digits, '0');
+  }
+  const cardChars = bytes => 3 + Math.ceil((44 + bytes) * 4 / 3);
+  const ndefBytes = n => { const p = 3 + n, M = (p <= 255 ? 4 : 7) + p; return 1 + (M < 255 ? 1 : 3) + M + 1; };
+  const CARDS = [['NTAG213', 144], ['NTAG215', 504], ['NTAG216', 888]];
+  return { S, seal, unseal, parse, compact, b32, code, cardChars, ndefBytes, CARDS, bytes: s => enc.encode(s).length, normPw };
+})();
+</script>
+
+<!-- ============ calculator + matrix + top-level tabs ============ -->
+<script>
+/* ---------- Base32 decoding (RFC 4648) ---------- */
+const B32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function base32Decode(input) {
+  const clean = input.toUpperCase().replace(/\s+/g, "").replace(/=+$/g, "");
+  if (clean.length === 0) throw new Error("Secret is empty.");
+  const bad = [...clean].find(ch => B32_ALPHABET.indexOf(ch) === -1);
+  if (bad !== undefined) throw new Error('Invalid character "' + bad + '". Use only A–Z and 2–7.');
+  let bits = 0, value = 0;
+  const out = [];
+  for (const ch of clean) {
+    value = (value << 5) | B32_ALPHABET.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) { bits -= 8; out.push((value >>> bits) & 0xff); }
+  }
+  return new Uint8Array(out);
+}
+
+/* ---------- TOTP (RFC 6238 / RFC 4226) ---------- */
+async function generateTOTP(secretBytes, { digits, period, algo, timeSec }) {
+  let counter = Math.floor(timeSec / period);
+  const counterBytes = new Uint8Array(8);
+  for (let i = 7; i >= 0; i--) { counterBytes[i] = counter & 0xff; counter = Math.floor(counter / 256); }
+  const key = await crypto.subtle.importKey("raw", secretBytes, { name: "HMAC", hash: { name: algo } }, false, ["sign"]);
+  const hmac = new Uint8Array(await crypto.subtle.sign("HMAC", key, counterBytes));
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binCode =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return (binCode % Math.pow(10, digits)).toString().padStart(digits, "0");
+}
+
+/* ---------- Calculator UI ---------- */
+const $ = id => document.getElementById(id);
+const secretEl = $("secret"), msgEl = $("msg"), resultEl = $("result"),
+      codeEl = $("code"), copyNote = $("copyNote"),
+      timerFill = $("timerFill"), timerText = $("timerText"),
+      digitsEl = $("digits"), periodEl = $("period"), algoEl = $("algo");
+
+let lastRenderedCounter = null;
+
+function setError(text) {
+  msgEl.textContent = text;
+  msgEl.className = text ? "msg err" : "msg";
+  if (text) { resultEl.classList.remove("show"); lastRenderedCounter = null; }
+}
+
+async function tick() {
+  const nowSec = Date.now() / 1000;
+  const period = parseInt(periodEl.value, 10);
+  const digits = parseInt(digitsEl.value, 10);
+  const algo = algoEl.value;
+  const raw = secretEl.value;
+
+  if (raw.trim() === "") {
+    setError(""); resultEl.classList.remove("show"); lastRenderedCounter = null; return;
+  }
+
+  let secretBytes;
+  try {
+    secretBytes = base32Decode(raw);
+    if (secretBytes.length === 0) throw new Error("Secret is too short.");
+  } catch (e) { setError(e.message); return; }
+
+  if (!(window.crypto && window.crypto.subtle)) {
+    setError("Crypto unavailable. Open this page over HTTPS (e.g. GitHub Pages) or http://localhost, not as a file://");
+    return;
+  }
+
+  setError("");
+  const counter = Math.floor(nowSec / period);
+  if (counter !== lastRenderedCounter) {
+    try {
+      codeEl.textContent = await generateTOTP(secretBytes, { digits, period, algo, timeSec: nowSec });
+      resultEl.classList.add("show");
+      lastRenderedCounter = counter;
+    } catch (e) { setError("Could not generate code: " + e.message); return; }
+  }
+
+  const remaining = period - (nowSec % period);
+  timerFill.style.width = (remaining / period * 100).toFixed(1) + "%";
+  timerText.textContent = "expires in " + Math.ceil(remaining) + "s";
+  timerFill.style.background = remaining < 5 ? "var(--red)" : "var(--green)";
+  timerFill.style.boxShadow = remaining < 5 ? "0 0 8px var(--red)" : "0 0 8px var(--green)";
+}
+
+function invalidate() { lastRenderedCounter = null; tick(); }
+secretEl.addEventListener("input", invalidate);
+digitsEl.addEventListener("change", invalidate);
+periodEl.addEventListener("change", invalidate);
+algoEl.addEventListener("change", invalidate);
+
+codeEl.addEventListener("click", async () => {
+  const code = codeEl.textContent;
+  if (!/^\d+$/.test(code)) return;
+  try { await navigator.clipboard.writeText(code); copyNote.textContent = "copied ✓"; }
+  catch { copyNote.textContent = "press Ctrl/Cmd+C to copy"; }
+  setTimeout(() => { copyNote.textContent = "click code to copy"; }, 1500);
+});
+
+setInterval(tick, 250);
+tick();
+
+/* ---------- top-level tab switching ---------- */
+const mtCalc = $("mtCalc"), mtCard = $("mtCard"), viewCalc = $("viewCalc"), viewCard = $("viewCard");
+function mainTab(which) {
+  const c = which === "calc";
+  mtCalc.setAttribute("aria-selected", c);
+  mtCard.setAttribute("aria-selected", !c);
+  viewCalc.hidden = !c;
+  viewCard.hidden = c;
+}
+mtCalc.addEventListener("click", () => mainTab("calc"));
+mtCard.addEventListener("click", () => mainTab("card"));
+
+/* ---------- Matrix rain background ---------- */
+(function matrixRain() {
+  const canvas = $("matrix");
+  const ctx = canvas.getContext("2d");
+  const chars = "アイウエオカキクケコサシスセソ0123456789ABCDEF<>/\\$#*".split("");
+  let drops, fontSize = 14;
+  function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    const cols = Math.floor(canvas.width / fontSize);
+    drops = new Array(cols).fill(1).map(() => Math.random() * canvas.height / fontSize);
+  }
+  resize();
+  window.addEventListener("resize", resize);
+  function draw() {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.08)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#00ff41";
+    ctx.font = fontSize + "px monospace";
+    for (let i = 0; i < drops.length; i++) {
+      ctx.fillText(chars[Math.floor(Math.random() * chars.length)], i * fontSize, drops[i] * fontSize);
+      if (drops[i] * fontSize > canvas.height && Math.random() > 0.975) drops[i] = 0;
+      drops[i]++;
+    }
+  }
+  setInterval(draw, 55);
+})();
+</script>
+
+<!-- ============ encrypted-card UI ============ -->
+<script>
+{
+  const T = TOTPCARD, $ = id => document.getElementById(id);
+  const LOCK_MS = 180000;
+  let state = null, timer = 0;
+
+  const say = (el, text, kind) => { el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : ''); };
+  const flash = (btn, text) => { const o = btn.dataset.o || (btn.dataset.o = btn.textContent); btn.textContent = text; setTimeout(() => { btn.textContent = o; }, 1500); };
+  async function copy(text, btn, fallbackEl) {
+    try { await navigator.clipboard.writeText(text); flash(btn, 'Copied'); }
+    catch { if (fallbackEl) { fallbackEl.focus(); fallbackEl.select(); } flash(btn, 'Copy manually'); }
+  }
+  const group = c => c.length === 8 ? c.slice(0, 4) + ' ' + c.slice(4) : c.slice(0, 3) + ' ' + c.slice(3);
+  function fitList(ul, chars) {
+    ul.replaceChildren(...T.CARDS.map(([n, cap]) => {
+      const li = document.createElement('li'), ok = T.ndefBytes(chars) <= cap;
+      li.className = ok ? 'yes' : 'no'; li.textContent = n + (ok ? ' ✓' : ' ✗'); return li;
+    }));
+    return T.CARDS.some(([, cap]) => T.ndefBytes(chars) <= cap);
+  }
+
+  // sub-tabs
+  function tab(which) {
+    const d = which === 'D';
+    $('tD').setAttribute('aria-selected', d); $('tE').setAttribute('aria-selected', !d);
+    $('pD').hidden = !d; $('pE').hidden = d;
+  }
+  $('tD').addEventListener('click', () => tab('D'));
+  $('tE').addEventListener('click', () => tab('E'));
+
+  // decrypt
+  function lock(msg) {
+    clearInterval(timer); state = null;
+    $('codes').replaceChildren(); $('txt').textContent = ''; $('otherTxt').textContent = '';
+    $('txtBox').open = false; $('out').hidden = true; $('dPw').value = '';
+    say($('dMsg'), msg || '', '');
+  }
+  async function tick() {
+    if (!state) return;
+    const now = Date.now(), left = state.lockAt - now;
+    if (left <= 0) return lock('Locked automatically after 3 minutes.');
+    const s = Math.ceil(left / 1000);
+    $('lockIn').textContent = 'Locks in ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    for (const a of state.accts) {
+      const c = Math.floor(now / 1000 / a.period);
+      if (a.last !== c) { a.last = c; a.el.btn.textContent = group(await T.code(a, now)); }
+      const rem = a.period - (now / 1000) % a.period;
+      a.el.bar.style.width = (rem / a.period * 100).toFixed(1) + '%';
+      a.el.bar.parentNode.classList.toggle('low', rem < 6);
+      a.el.sec.textContent = Math.ceil(rem) + ' s';
+    }
+  }
+  function show(text) {
+    const p = T.parse(text);
+    state = { ...p, text, lockAt: Date.now() + LOCK_MS };
+    $('codes').replaceChildren(...p.accts.map(a => {
+      const li = document.createElement('li'), nm = document.createElement('div'), cd = document.createElement('div');
+      const btn = document.createElement('button'), sec = document.createElement('span'), bar = document.createElement('div'), fill = document.createElement('i');
+      nm.className = 'nm'; nm.textContent = a.name; cd.className = 'cd'; bar.className = 'bar';
+      btn.title = 'Tap to copy'; btn.addEventListener('click', () => copy(btn.textContent.replace(/\s/g, ''), btn));
+      cd.append(btn, sec); bar.append(fill); li.append(nm, cd, bar);
+      a.el = { btn, sec, bar: fill }; return li;
+    }));
+    $('other').hidden = !p.other.length; $('otherTxt').textContent = p.other.join('\n');
+    $('txt').textContent = text; $('out').hidden = false;
+    say($('dMsg'), p.accts.length ? '' : 'No TOTP account recognized. The text is below.', '');
+    clearInterval(timer); timer = setInterval(tick, 1000); tick();
+  }
+  $('dGo').addEventListener('click', async () => {
+    const card = $('dIn').value, pw = $('dPw').value;
+    if (!card.trim()) return say($('dMsg'), 'Paste the card text.', 'err');
+    if (!pw) return say($('dMsg'), 'Enter the password.', 'err');
+    const b = $('dGo'); b.disabled = true; say($('dMsg'), 'Checking password…', '');
+    try { const text = await T.unseal(card, pw); $('dPw').value = ''; show(text); }
+    catch (e) { lock(); say($('dMsg'), e.message === 'format' ? 'The text doesn’t look like it came from the card. It must start with T1.' : 'Wrong password or incomplete card text.', 'err'); }
+    finally { b.disabled = false; }
+  });
+  $('dPw').addEventListener('keydown', e => { if (e.key === 'Enter') $('dGo').click(); });
+  $('lock').addEventListener('click', () => lock('Locked.'));
+  $('copyTxt').addEventListener('click', e => state && copy(state.text, e.currentTarget));
+  $('edit').addEventListener('click', () => {
+    if (!state) return;
+    $('eIn').value = state.text; lock(''); tab('E'); live(); $('eIn').focus();
+  });
+
+  // encrypt
+  function live() {
+    const text = $('eIn').value.trim();
+    if (!text) { $('eInfo').textContent = ''; $('fitLive').replaceChildren(); return; }
+    const p = T.parse(text), chars = T.cardChars(T.bytes(text));
+    $('eInfo').textContent = p.accts.length + (p.accts.length === 1 ? ' TOTP account' : ' TOTP accounts') +
+      (p.other.length ? ', ' + p.other.length + (p.other.length === 1 ? ' text line' : ' text lines') : '') + ' · ≈ ' + chars + ' characters on card';
+    fitList($('fitLive'), chars);
+  }
+  $('eIn').addEventListener('input', () => { live(); $('eOut').hidden = true; });
+  $('compact').addEventListener('click', () => { $('eIn').value = T.compact($('eIn').value); live(); });
+  $('eGo').addEventListener('click', async () => {
+    const text = $('eIn').value.trim(), pw = $('ePw').value, m = $('eMsg');
+    $('eOut').hidden = true;
+    if (!text) return say(m, 'Enter at least one secret.', 'err');
+    if (T.normPw(pw).length < 16) return say(m, 'The password must be at least 16 characters.', 'err');
+    if (T.normPw(pw) !== T.normPw($('ePw2').value)) return say(m, 'The passwords don’t match.', 'err');
+    const b = $('eGo'); b.disabled = true; say(m, 'Encrypting and verifying…', '');
+    try {
+      const ct = await T.seal(text, pw);
+      if (await T.unseal(ct, pw) !== text) throw new Error('verify');
+      const fits = fitList($('fitOut'), ct.length);
+      if (!fits) return say(m, 'Too long for one card: ' + ct.length + ' characters, maximum ≈ 873 on NTAG216. Press “Shorten otpauth links” or split the accounts across two cards.', 'err');
+      $('ct').value = ct; $('eOut').hidden = false;
+      $('eIn').value = ''; $('ePw').value = ''; $('ePw2').value = ''; live();
+      say(m, 'Done. Verified: the text decrypts correctly. The secrets and password were cleared from the page.', 'ok');
+    } catch { say(m, 'Encryption failed. Nothing was saved.', 'err'); }
+    finally { b.disabled = false; }
+  });
+  $('copyCt').addEventListener('click', e => copy($('ct').value, e.currentTarget, $('ct')));
+
+  if (!T.S) { $('nocrypto').style.display = 'block'; $('dGo').disabled = $('eGo').disabled = true; }
+}
+</script>
+</body>
+</html>
