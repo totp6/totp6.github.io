@@ -128,6 +128,9 @@
     border-color: var(--green);
     box-shadow: 0 0 10px var(--green-faint);
   }
+  /* Masked like a password, but NOT a type=password field, so browsers
+     (Safari/Chrome/Firefox) never offer to save it to a password manager. */
+  input.mask { -webkit-text-security: disc; text-security: disc; }
   #secret { text-transform: uppercase; min-height: 70px; }
 
   select {
@@ -487,7 +490,7 @@
         <textarea id="dIn" rows="3" placeholder="T1.&hellip;" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
         <p class="hint">Read the card with NFC Tools and copy the Text record here.</p>
         <label for="dPw">Password</label>
-        <input id="dPw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input id="dPw" class="mask" type="text" inputmode="text" aria-label="Password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other">
         <div class="row btns"><button id="dGo">Decrypt</button></div>
         <p id="dMsg" class="msg" role="status"></p>
         <div id="out" hidden>
@@ -511,10 +514,10 @@
         <ul class="fit" id="fitLive"></ul>
         <div class="row btns"><button id="compact" class="ghost">Shorten otpauth links</button></div>
         <label for="ePw">Password</label>
-        <input id="ePw" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+        <input id="ePw" class="mask" type="text" inputmode="text" aria-label="Password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other">
         <p class="hint">At least 16 characters. Best is 5&ndash;6 random words: the card can be copied by anyone, so the password is the only protection.</p>
         <label for="ePw2">Repeat password</label>
-        <input id="ePw2" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+        <input id="ePw2" class="mask" type="text" inputmode="text" aria-label="Repeat password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other">
         <div class="row btns"><button id="eGo">Encrypt</button></div>
         <p id="eMsg" class="msg" role="status"></p>
         <div id="eOut" hidden>
