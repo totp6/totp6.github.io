@@ -6,6 +6,13 @@
 <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Offline TOTP / 2FA toolkit. Generates codes and manages encrypted NFC cards 100% in your browser. No data is ever sent to any server.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="TOTP">
 <title>TOTP Calculator</title>
 <style>
   :root {
@@ -96,6 +103,17 @@
   #viewAbout code { color: var(--green); font-size: 0.76rem; overflow-wrap: anywhere; }
   #viewAbout ol { margin: 8px 0; padding-left: 20px; }
   #viewAbout li { font-size: 0.8rem; line-height: 1.65; color: var(--green-dim); margin: 6px 0; }
+  #viewAbout pre.codeblock {
+    background: #020a03;
+    border: 1px solid var(--green-dim);
+    border-radius: 6px;
+    padding: 12px;
+    margin: 10px 0;
+    overflow-x: auto;
+    white-space: pre;
+    font: 0.72rem/1.5 "Courier New", monospace;
+    color: var(--green);
+  }
   #backBtn {
     margin-top: 26px;
     background: var(--green);
@@ -654,6 +672,28 @@
       <h3>Safety</h3>
       <p>The salt and IV are not secret &mdash; only the <b>ciphertext</b> is. Your password is the only thing protecting it, so anyone who copies the card still cannot read it without that password. Codes are cleared from the page automatically after 3 minutes. Because the format is standard, anyone can reproduce the decryption with other tools &mdash; you do not depend on this page.</p>
 
+      <h3>Compute a code in bash</h3>
+      <p>The TOTP algorithm is simple enough to run in a terminal. This function uses only <code>awk</code>, <code>openssl</code> and <code>xxd</code> (all standard on macOS/Linux) and prints the same code this page does:</p>
+      <pre class="codeblock"># TOTP (RFC 6238) &mdash; needs: awk, openssl, xxd
+totp() {
+  local s d p key ctr hmac off part code
+  s=$(printf %s "$1" | tr '[:lower:]' '[:upper:]' | tr -d ' =')
+  d=${2:-6}; p=${3:-30}
+  key=$(printf %s "$s" | awk 'BEGIN{a="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";for(i=1;i&lt;=length(a);i++)v[substr(a,i,1)]=i-1}
+  {b=0;n=0;o="";for(i=1;i&lt;=length($0);i++){c=substr($0,i,1);if(!(c in v))continue;b=b*32+v[c];n+=5;
+  if(n&gt;=8){n-=8;x=int(b/(2^n));o=o sprintf("%02x",x%256);b=b-x*(2^n)}}print o}')
+  ctr=$(printf '%016X' $(( $(date +%s) / p )))
+  hmac=$(printf %s "$ctr" | xxd -r -p | openssl dgst -sha1 -mac HMAC -macopt hexkey:"$key" | sed 's/^.* //')
+  off=$(( 16#${hmac: -1} * 2 ))
+  part=${hmac:$off:8}
+  code=$(( (16#$part &amp; 0x7fffffff) % (10 ** d) ))
+  printf "%0${d}d\n" "$code"
+}
+
+totp "JBSWY3DPEHPK3PXP"          # prints the current 6-digit code
+totp "JBSWY3DPEHPK3PXP" 8 60     # 8 digits, 60s period</pre>
+      <p>This is for the standard SHA1 variant. For SHA256/SHA512 accounts, swap <code>-sha1</code> for <code>-sha256</code> / <code>-sha512</code>. Simplest of all, if you have oath-toolkit: <code>oathtool --totp -b "JBSWY3DPEHPK3PXP"</code>.</p>
+
       <button id="backBtn">&larr; Back</button>
     </section>
 
@@ -1058,6 +1098,13 @@ scanStop.addEventListener("click", stopScan);
   }
   setInterval(draw, 55);
 })();
+
+/* ---------- PWA: register service worker for offline use ---------- */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}
 </script>
 
 <!-- ============ encrypted-card UI ============ -->
