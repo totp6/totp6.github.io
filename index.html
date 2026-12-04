@@ -210,6 +210,42 @@
   .msg.err { color: var(--red); text-shadow: 0 0 6px rgba(255, 59, 59, 0.4); }
   .msg.ok  { color: var(--green); text-shadow: 0 0 6px var(--green-faint); }
 
+  /* ---- QR generate / scan ---- */
+  .qrbtn {
+    flex: 1;
+    background: transparent;
+    color: var(--green);
+    border: 1px solid var(--green-dim);
+    border-radius: 6px;
+    font-family: inherit;
+    font-weight: bold;
+    font-size: 0.78rem;
+    letter-spacing: 1px;
+    min-height: 42px;
+    padding: 0 14px;
+    cursor: pointer;
+  }
+  .qrbtn:hover { border-color: var(--green); }
+  .qrbox {
+    margin-top: 18px;
+    text-align: center;
+  }
+  .qrbox canvas {
+    border-radius: 8px;
+    max-width: 100%;
+    height: auto;
+    box-shadow: 0 0 16px var(--green-faint);
+  }
+  .qrbox .cap { font-size: 0.66rem; color: var(--green-dim); margin-top: 8px; word-break: break-all; }
+  .scanbox { margin-top: 18px; text-align: center; }
+  .scanbox video {
+    width: 100%;
+    max-width: 340px;
+    border: 1px solid var(--green-dim);
+    border-radius: 8px;
+    background: #020a03;
+  }
+
   /* ---- calculator result ---- */
   .result {
     margin-top: 22px;
@@ -372,6 +408,7 @@
     transition: width 1s linear;
   }
   #viewCard .bar.low i { background: var(--red); box-shadow: 0 0 6px var(--red); }
+  #viewCard .acctqr { margin-top: 12px; min-height: 34px; font-size: 0.7rem; padding: 0 12px; }
 
   #viewCard .other {
     margin: 12px 0 0;
@@ -515,6 +552,17 @@
         <div class="timer-bar"><div class="timer-fill" id="timerFill"></div></div>
         <div class="timer-text" id="timerText"></div>
       </div>
+
+      <div class="row btns">
+        <button id="qrShow" class="qrbtn">Show QR</button>
+        <button id="qrScan" class="qrbtn">Scan QR</button>
+      </div>
+      <div id="qrBox" class="qrbox" hidden></div>
+      <div id="scanBox" class="scanbox" hidden>
+        <video id="scanVideo" playsinline muted></video>
+        <div class="row btns"><button id="scanStop" class="qrbtn">Stop camera</button></div>
+        <p id="scanMsg" class="hint"></p>
+      </div>
     </section>
 
     <!-- ======================= ENCRYPTED CARD ======================= -->
@@ -582,7 +630,7 @@
     <!-- ======================= ABOUT ======================= -->
     <section id="viewAbout" hidden>
       <h2>About &mdash; how it works</h2>
-      <p>Everything runs <b>entirely in your browser</b>. The page makes no network requests, saves nothing and uses no tracking. It works as a plain static file, fully offline, and all cryptography uses the browser's built-in Web Crypto API.</p>
+      <p>Everything runs <b>entirely in your browser</b>. No data is ever sent to any server, nothing is saved and there is no tracking. The only files loaded are this app's own code from the same site (including the QR library); a strict Content-Security-Policy blocks every other network connection. All cryptography uses the browser's built-in Web Crypto API.</p>
 
       <h3>Encoding (encrypt)</h3>
       <p>Turning your secrets into a card string:</p>
@@ -613,7 +661,7 @@
 </div>
 
 <div class="footer">
-  No network requests &middot; no storage &middot; no tracking. View source to verify.<br>
+  No data sent to any server &middot; no storage &middot; no tracking. View source to verify.<br>
   All computation happens locally via the Web Crypto API.
 </div>
 
@@ -707,6 +755,9 @@ const TOTPCARD = (() => {
   return { S, seal, unseal, parse, compact, b32, code, cardChars, ndefBytes, CARDS, bytes: s => enc.encode(s).length, normPw };
 })();
 </script>
+
+<!-- ============ QR encoder (same-origin asset, no third party) ============ -->
+<script src="qrcode-generator.js"></script>
 
 <!-- ============ calculator + matrix + top-level tabs ============ -->
 <script>
@@ -839,6 +890,147 @@ function showAbout(on) {
 aboutBtn.addEventListener("click", () => showAbout(true));
 backBtn.addEventListener("click", () => showAbout(false));
 
+/* ---------- QR: shared helpers ---------- */
+// Draw a scannable QR (black modules on white, with quiet zone) to a canvas.
+window.makeQRCanvas = function (text, cell) {
+  cell = cell || 6;
+  const qr = qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const margin = 4;
+  const size = (n + margin * 2) * cell;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = size;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = "#000000";
+  for (let r = 0; r < n; r++)
+    for (let c = 0; c < n; c++)
+      if (qr.isDark(r, c)) ctx.fillRect((c + margin) * cell, (r + margin) * cell, cell, cell);
+  return cv;
+};
+
+// Build an otpauth:// URI from parts.
+window.buildOtpauth = function ({ secret, digits, period, algo, label, issuer }) {
+  const p = new URLSearchParams();
+  p.set("secret", secret);
+  if (issuer) p.set("issuer", issuer);
+  p.set("algorithm", algo.replace("-", ""));
+  p.set("digits", String(digits));
+  p.set("period", String(period));
+  const lab = encodeURIComponent((issuer ? issuer + ":" : "") + (label || "account"));
+  return "otpauth://totp/" + lab + "?" + p.toString();
+};
+
+/* ---------- QR: generate for the calculator ---------- */
+const qrShow = $("qrShow"), qrScan = $("qrScan"), qrBox = $("qrBox");
+qrShow.addEventListener("click", () => {
+  if (!qrBox.hidden) { qrBox.hidden = true; qrBox.replaceChildren(); return; }
+  const secret = secretEl.value.toUpperCase().replace(/\s+/g, "");
+  try { base32Decode(secret); } catch (e) { setError(e.message); return; }
+  if (secret.length < 1) return;
+  const uri = buildOtpauth({
+    secret, digits: parseInt(digitsEl.value, 10), period: parseInt(periodEl.value, 10),
+    algo: algoEl.value, label: "TOTP Calculator", issuer: ""
+  });
+  const cv = makeQRCanvas(uri);
+  const cap = document.createElement("div");
+  cap.className = "cap";
+  cap.textContent = "Scan into Google Authenticator / Authy to add this account";
+  qrBox.replaceChildren(cv, cap);
+  qrBox.hidden = false;
+});
+
+/* ---------- QR: scan with the camera ---------- */
+const scanBox = $("scanBox"), scanVideo = $("scanVideo"), scanStop = $("scanStop"), scanMsg = $("scanMsg");
+let scanStream = null, scanRAF = 0, jsqrPromise = null;
+
+function loadJsQR() {
+  if (window.jsQR) return Promise.resolve();
+  if (jsqrPromise) return jsqrPromise;
+  jsqrPromise = new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = "jsQR.js"; s.onload = res; s.onerror = () => rej(new Error("load"));
+    document.head.appendChild(s);
+  });
+  return jsqrPromise;
+}
+
+function parseScan(data) {
+  const m = data.match(/^otpauth:\/\/totp\/([^?]*)\?(.*)$/i);
+  if (m) {
+    const q = new URLSearchParams(m[2]);
+    const secret = (q.get("secret") || "").toUpperCase().replace(/[\s=-]/g, "");
+    if (!/^[A-Z2-7]+$/.test(secret) || secret.length < 8) return null;
+    const algMap = { SHA1: "SHA-1", SHA256: "SHA-256", SHA512: "SHA-512" };
+    return {
+      secret,
+      digits: +(q.get("digits") || 6),
+      period: +(q.get("period") || 30),
+      algo: algMap[(q.get("algorithm") || "SHA1").toUpperCase().replace("-", "")] || "SHA-1"
+    };
+  }
+  const c = data.toUpperCase().replace(/[\s=-]/g, "");
+  if (/^[A-Z2-7]+$/.test(c) && c.length >= 8) return { secret: c, digits: 6, period: 30, algo: "SHA-1" };
+  return null;
+}
+
+function applyScan(r) {
+  secretEl.value = r.secret;
+  if (["6", "7", "8"].includes(String(r.digits))) digitsEl.value = String(r.digits);
+  if (!["30", "60"].includes(String(r.period))) {
+    if (![...periodEl.options].some(o => o.value === String(r.period))) {
+      const o = document.createElement("option"); o.value = o.textContent = String(r.period); periodEl.appendChild(o);
+    }
+  }
+  periodEl.value = String(r.period);
+  algoEl.value = r.algo;
+  invalidate();
+}
+
+function stopScan() {
+  cancelAnimationFrame(scanRAF); scanRAF = 0;
+  if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
+  scanBox.hidden = true;
+}
+
+async function startScan() {
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+    scanBox.hidden = false; scanMsg.textContent = "Camera not available in this browser."; return;
+  }
+  scanBox.hidden = false; scanMsg.textContent = "Loading scanner…";
+  try { await loadJsQR(); } catch { scanMsg.textContent = "Could not load the scanner."; return; }
+  scanMsg.textContent = "Requesting camera…";
+  try { scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }); }
+  catch { scanMsg.textContent = "Camera permission denied or unavailable."; return; }
+  scanVideo.srcObject = scanStream;
+  try { await scanVideo.play(); } catch {}
+  scanMsg.textContent = "Point the camera at a 2FA QR code…";
+  const cv = document.createElement("canvas");
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  const loop = () => {
+    if (!scanStream) return;
+    if (scanVideo.readyState === scanVideo.HAVE_ENOUGH_DATA && scanVideo.videoWidth) {
+      cv.width = scanVideo.videoWidth; cv.height = scanVideo.videoHeight;
+      ctx.drawImage(scanVideo, 0, 0, cv.width, cv.height);
+      const img = ctx.getImageData(0, 0, cv.width, cv.height);
+      const res = window.jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+      if (res && res.data) {
+        const r = parseScan(res.data);
+        if (r) { applyScan(r); stopScan(); return; }
+        scanMsg.textContent = "That QR isn't a TOTP code. Keep pointing…";
+      }
+    }
+    scanRAF = requestAnimationFrame(loop);
+  };
+  scanRAF = requestAnimationFrame(loop);
+}
+
+qrScan.addEventListener("click", () => { if (scanStream) stopScan(); else startScan(); });
+scanStop.addEventListener("click", stopScan);
+
 /* ---------- Matrix rain background ---------- */
 (function matrixRain() {
   const canvas = $("matrix");
@@ -929,7 +1121,14 @@ backBtn.addEventListener("click", () => showAbout(false));
       const btn = document.createElement('button'), sec = document.createElement('span'), bar = document.createElement('div'), fill = document.createElement('i');
       nm.className = 'nm'; nm.textContent = a.name; cd.className = 'cd'; bar.className = 'bar';
       btn.title = 'Tap to copy'; btn.addEventListener('click', () => copy(btn.textContent.replace(/\s/g, ''), btn));
-      cd.append(btn, sec); bar.append(fill); li.append(nm, cd, bar);
+      const qrBtn = document.createElement('button'); qrBtn.className = 'ghost acctqr'; qrBtn.textContent = 'Show QR';
+      const qrWrap = document.createElement('div'); qrWrap.className = 'qrbox'; qrWrap.hidden = true;
+      qrBtn.addEventListener('click', () => {
+        if (!qrWrap.hidden) { qrWrap.hidden = true; qrWrap.replaceChildren(); qrBtn.textContent = 'Show QR'; return; }
+        const uri = window.buildOtpauth({ secret: a.secret, digits: a.digits, period: a.period, algo: a.alg, label: a.name, issuer: '' });
+        qrWrap.replaceChildren(window.makeQRCanvas(uri, 5)); qrWrap.hidden = false; qrBtn.textContent = 'Hide QR';
+      });
+      cd.append(btn, sec); bar.append(fill); li.append(nm, cd, bar, qrBtn, qrWrap);
       a.el = { btn, sec, bar: fill }; return li;
     }));
     $('other').hidden = !p.other.length; $('otherTxt').textContent = p.other.join('\n');
