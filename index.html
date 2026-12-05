@@ -101,7 +101,7 @@
   #viewAbout p { font-size: 0.8rem; line-height: 1.7; color: var(--green-dim); margin: 8px 0; }
   #viewAbout p b, #viewAbout li b { color: var(--green); font-weight: bold; }
   #viewAbout code { color: var(--green); font-size: 0.76rem; overflow-wrap: anywhere; }
-  #viewAbout ol { margin: 8px 0; padding-left: 20px; }
+  #viewAbout ol, #viewAbout ul { margin: 8px 0; padding-left: 20px; }
   #viewAbout li { font-size: 0.8rem; line-height: 1.65; color: var(--green-dim); margin: 6px 0; }
   #viewAbout pre.codeblock {
     background: #020a03;
@@ -652,30 +652,50 @@
 
     <!-- ======================= ABOUT ======================= -->
     <section id="viewAbout" hidden>
-      <h2>About &mdash; how it works</h2>
-      <p>Everything runs <b>entirely in your browser</b>. No data is ever sent to any server, nothing is saved and there is no tracking. The only files loaded are this app's own code from the same site (including the QR library); a strict Content-Security-Policy blocks every other network connection. All cryptography uses the browser's built-in Web Crypto API.</p>
+      <h2>Manual &mdash; how to use it</h2>
+      <p>This tool stores your 2FA secrets on an NFC card, <b>encrypted with your password</b>. Anyone can scan the card, but without the password the text is meaningless. Everything runs <b>in your browser</b> &mdash; no data is ever sent to any server, nothing is saved, there is no tracking, and a strict Content-Security-Policy blocks every other network connection.</p>
 
-      <h3>Encoding (encrypt)</h3>
-      <p>Turning your secrets into a card string:</p>
+      <h3>What you need</h3>
+      <ul>
+        <li>One or more blank <b>NFC cards/tags</b>. NTAG213 holds a few accounts; NTAG215 / NTAG216 hold many (the Encrypt tab shows which fit).</li>
+        <li>A way to read/write the tag: on <b>Android + Chrome</b> this page does it directly; on <b>iPhone</b> or desktop use the free <b>NFC Tools</b> app.</li>
+        <li>A <b>strong password</b> you will remember &mdash; ideally 5&ndash;6 random words. It is the only thing protecting the card.</li>
+      </ul>
+
+      <h3>Step 1 &mdash; Collect your secrets</h3>
+      <p>For each account, open its 2FA setup and choose <b>&ldquo;Can't scan? Enter the code manually&rdquo;</b> to reveal the Base32 secret. In the <b>Encrypt</b> tab, write one account per line as <code>Name: SECRET</code>, or paste an <code>otpauth://</code> link. Lines that aren't secrets (e.g. backup codes) are kept as plain text.</p>
+
+      <h3>Step 2 &mdash; Encrypt</h3>
+      <p>Still in the <b>Encrypt</b> tab, type your password twice and press <b>Encrypt</b>. You get one string starting with <code>T1.</code> &mdash; this is the encrypted text that goes on the card. The badges show which card sizes it fits.</p>
+
+      <h3>Step 3 &mdash; Write it to a card</h3>
+      <p>On <b>Android / Chrome</b>: press <b>Write to card (NFC)</b> and hold the tag to the phone. Otherwise: press <b>Copy</b>, then in <b>NFC Tools &rarr; Write &rarr; Add a record &rarr; Text</b> paste the string and write it. <b>Make at least two cards</b> so you always have a backup.</p>
+
+      <h3>Step 4 &mdash; Use it day to day</h3>
+      <p>Open this page and go to the <b>Decrypt</b> tab. On Android/Chrome press <b>Read card (NFC)</b>; otherwise read the card in NFC Tools and paste the text. Enter your password, press <b>Decrypt</b>, and your live 6-digit codes appear. Tap a code to copy it. Everything clears automatically after 3 minutes.</p>
+
+      <h3>QR shortcuts</h3>
+      <p><b>Show QR</b> turns an account into a QR you can scan into Google Authenticator / Authy (handy to move an account to your phone). <b>Scan QR</b> / <b>Photo QR</b> read a 2FA QR &mdash; with the camera or a saved screenshot &mdash; to fill the secret straight into the calculator.</p>
+
+      <h3>How the encryption works</h3>
+      <p>Encrypting (Step 2) does this:</p>
       <ol>
-        <li>Your lines are read as TOTP accounts (<code>Name: KEY</code> or an <code>otpauth://</code> link). Any other line is kept as plain text.</li>
+        <li>Your lines are read as TOTP accounts (<code>Name: SECRET</code> or an <code>otpauth://</code> link). Any other line is kept as plain text.</li>
         <li>A random <b>salt</b> (16 bytes) and a random <b>IV</b> (12 bytes) are generated.</li>
         <li>Your <b>password</b> is stretched into a 256-bit key with <b>PBKDF2-HMAC-SHA256</b>, 600,000 iterations, mixed with the salt.</li>
         <li>The text is encrypted with <b>AES-256-GCM</b> using that key and the IV; GCM also produces a 16-byte <b>authentication tag</b>.</li>
-        <li>The result is packed as <code>T1.</code> + base64url( salt &Vert; IV &Vert; ciphertext &Vert; tag ) &mdash; the single string you write onto the card.</li>
+        <li>Everything is packed as <code>T1.</code> + base64url( salt &Vert; IV &Vert; ciphertext &Vert; tag ) &mdash; the single string on the card.</li>
       </ol>
-
-      <h3>Decoding (decrypt)</h3>
-      <p>Reading a card back:</p>
+      <p>Decrypting (Step 4) reverses it:</p>
       <ol>
         <li>The <code>T1.</code> string is base64url-decoded and split back into salt, IV, ciphertext and tag.</li>
         <li>The same key is re-derived from your <b>password</b> + the salt (PBKDF2, the same 600,000 iterations).</li>
-        <li>AES-256-GCM decrypts the ciphertext and <b>verifies the tag</b>. If the password is wrong or a single bit was changed, verification fails and nothing is shown.</li>
+        <li>AES-256-GCM decrypts the ciphertext and <b>verifies the tag</b>. If the password is wrong or a single bit was changed, it fails and nothing is shown.</li>
         <li>The recovered accounts are turned into live 6-digit TOTP codes that refresh every 30 seconds.</li>
       </ol>
 
       <h3>Safety</h3>
-      <p>The salt and IV are not secret &mdash; only the <b>ciphertext</b> is. Your password is the only thing protecting it, so anyone who copies the card still cannot read it without that password. Codes are cleared from the page automatically after 3 minutes. Because the format is standard, anyone can reproduce the decryption with other tools &mdash; you do not depend on this page.</p>
+      <p>The salt and IV are not secret &mdash; only the <b>ciphertext</b> is. Your password is the only thing protecting it, so anyone who copies the card still cannot read it without that password. Keep the password strong and never store it on the same card. Because the format is standard, anyone can reproduce the decryption with other tools &mdash; you do not depend on this page.</p>
 
       <h3>Compute a code in bash</h3>
       <p>The TOTP algorithm is simple enough to run in a terminal. This function uses only <code>awk</code>, <code>openssl</code> and <code>xxd</code> (all standard on macOS/Linux) and prints the same code this page does:</p>
