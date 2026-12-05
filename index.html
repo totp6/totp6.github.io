@@ -697,8 +697,42 @@
       <h3>Safety</h3>
       <p>The salt and IV are not secret &mdash; only the <b>ciphertext</b> is. Your password is the only thing protecting it, so anyone who copies the card still cannot read it without that password. Keep the password strong and never store it on the same card. Because the format is standard, anyone can reproduce the decryption with other tools &mdash; you do not depend on this page.</p>
 
+      <h3>Encrypt / decrypt a card in bash</h3>
+      <p>The card format is open, so you can make or read a card without this page. These two functions do exactly what Steps 2 and 4 do (PBKDF2-HMAC-SHA256, 600,000 iterations, then AES-256-GCM with associated data <code>T1</code>). They need <code>python3</code> with the <code>cryptography</code> package (<code>pip install cryptography</code>):</p>
+      <pre class="codeblock"># Encrypt / decrypt a T1 card &mdash; needs: python3 + the "cryptography" package
+#   pip install cryptography
+
+t1enc() {   # t1enc "password"   reads secrets from stdin, prints the T1 card string
+  PW="$1" python3 -c '
+import os,sys,base64,hashlib,unicodedata
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+pw=unicodedata.normalize("NFC",os.environ["PW"]).strip()
+pt=sys.stdin.buffer.read()
+salt=os.urandom(16); iv=os.urandom(12)
+key=hashlib.pbkdf2_hmac("sha256",pw.encode(),salt,600000,32)
+blob=salt+iv+AESGCM(key).encrypt(iv,pt,b"T1")
+print("T1."+base64.urlsafe_b64encode(blob).decode().rstrip("="))'
+}
+
+t1dec() {   # t1dec "password"   reads a T1 string from stdin, prints the secrets
+  PW="$1" python3 -c '
+import os,sys,base64,hashlib,unicodedata,re
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+pw=unicodedata.normalize("NFC",os.environ["PW"]).strip()
+d=re.search(r"T1\.([A-Za-z0-9_-]+)",sys.stdin.read()).group(1); d+="="*(-len(d)%4)
+blob=base64.urlsafe_b64decode(d)
+salt,iv,ct=blob[:16],blob[16:28],blob[28:]
+key=hashlib.pbkdf2_hmac("sha256",pw.encode(),salt,600000,32)
+sys.stdout.buffer.write(AESGCM(key).decrypt(iv,ct,b"T1"))'
+}
+
+# make a card, then read it back:
+printf "Google: JBSWY3DPEHPK3PXP\n" | t1enc "correct horse battery staple"   # T1.… (write to card)
+echo "T1.…" | t1dec "correct horse battery staple"                           # Google: JBSWY3DPEHPK3PXP</pre>
+      <p>A card made on this page decrypts with <code>t1dec</code>, and a card made by <code>t1enc</code> decrypts on this page &mdash; fully interoperable.</p>
+
       <h3>Compute a code in bash</h3>
-      <p>The TOTP algorithm is simple enough to run in a terminal. This function uses only <code>awk</code>, <code>openssl</code> and <code>xxd</code> (all standard on macOS/Linux) and prints the same code this page does:</p>
+      <p>Once you have a secret (e.g. from <code>t1dec</code> above), the TOTP algorithm is simple enough to run in a terminal. This function uses only <code>awk</code>, <code>openssl</code> and <code>xxd</code> (all standard on macOS/Linux) and prints the same code this page does:</p>
       <pre class="codeblock"># TOTP (RFC 6238) &mdash; needs: awk, openssl, xxd
 totp() {
   local s d p key ctr hmac off part code
